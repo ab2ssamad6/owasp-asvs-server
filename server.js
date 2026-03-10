@@ -11,24 +11,40 @@ if (!process.env.GEMINI_API_KEY) {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || 'http://localhost:4200';
+
+// Support multiple allowed origins (comma-separated in env)
+const allowedOrigins = (process.env.ALLOWED_ORIGIN || 'http://localhost:4200')
+  .split(',')
+  .map(o => o.trim());
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '1mb' }));
 app.use(cors({
-  origin: ALLOWED_ORIGIN,
-  methods: ['POST'],
+  origin: (origin, callback) => {
+    // Allow requests with no origin (curl, Postman) or matching origin
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error(`CORS blocked: ${origin}`));
+    }
+  },
+  methods: ['GET', 'POST'],
 }));
 
-// ── Gemini client (API key stays on the server, never sent to the browser) ────
+// ── Gemini client ─────────────────────────────────────────────────────────────
 const genai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MODEL = 'gemini-2.5-flash';
+
+// ── GET /api/health ───────────────────────────────────────────────────────────
+// Used by UptimeRobot to keep the free Render instance alive (ping every 10 min)
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', model: MODEL, timestamp: new Date().toISOString() });
+});
 
 // ── POST /api/recommendations ─────────────────────────────────────────────────
 app.post('/api/recommendations', async (req, res) => {
   const { missingItems, totalItems, complianceScore } = req.body;
 
-  // Basic validation
   if (!Array.isArray(missingItems) || missingItems.length === 0) {
     return res.status(400).json({ error: 'missingItems must be a non-empty array.' });
   }
@@ -36,7 +52,7 @@ app.post('/api/recommendations', async (req, res) => {
     return res.status(400).json({ error: 'totalItems and complianceScore must be numbers.' });
   }
 
-  // Group missing items by category for a cleaner prompt
+  // Group missing items by category
   const grouped = missingItems.reduce((acc, item) => {
     const key = `${item.catId} - ${item.catTitle}`;
     if (!acc[key]) acc[key] = [];
@@ -72,14 +88,9 @@ Prioritize L1 (critical/opportunistic) items first. Be practical and developer-f
   }
 });
 
-// ── Health check ──────────────────────────────────────────────────────────────
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', model: MODEL });
-});
-
 // ── Start ─────────────────────────────────────────────────────────────────────
 app.listen(PORT, () => {
   console.log(`✅  ASVS server running on http://localhost:${PORT}`);
-  console.log(`   Accepting requests from: ${ALLOWED_ORIGIN}`);
+  console.log(`   Allowed origins: ${allowedOrigins.join(', ')}`);
   console.log(`   Gemini model: ${MODEL}`);
 });

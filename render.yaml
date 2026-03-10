@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: owasp-asvs-server
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false          # means: set manually in Render dashboard
+      - key: ALLOWED_ORIGIN
+        sync: false          # set to your Vercel URL after frontend deploy
+      - key: PORT
+        value: 10000         # Render assigns 10000 by default
